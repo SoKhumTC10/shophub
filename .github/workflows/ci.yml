@@ -1,0 +1,123 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_call:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: core
+
+env:
+  PHP_VERSION: "8.3"
+  NODE_VERSION: "22"
+
+# Khi tách service (services/sync, services/ai...), nhân bản 2 job dưới đây
+# và dùng dorny/paths-filter để chỉ chạy job của thư mục có thay đổi.
+
+jobs:
+  quality:
+    name: Lint và phân tích tĩnh
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: intl, bcmath, pdo_pgsql, redis
+          coverage: none
+          tools: composer:v2
+
+      - uses: ramsey/composer-install@v3
+        with:
+          working-directory: core
+
+      - name: Pint (code style)
+        run: vendor/bin/pint --test
+
+      - name: Larastan (phân tích tĩnh)
+        run: vendor/bin/phpstan analyse --memory-limit=1G --no-progress
+
+      - name: Kiểm tra lỗ hổng dependency
+        run: composer audit
+
+  test:
+    name: Test (PHP + PostgreSQL)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: shophub
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: shophub_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U shophub -d shophub_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      APP_ENV: testing
+      DB_CONNECTION: pgsql
+      DB_HOST: 127.0.0.1
+      DB_PORT: 5432
+      DB_DATABASE: shophub_test
+      DB_USERNAME: shophub
+      DB_PASSWORD: secret
+      REDIS_HOST: 127.0.0.1
+      CACHE_STORE: array
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ env.PHP_VERSION }}
+          extensions: intl, bcmath, pdo_pgsql, redis
+          coverage: none
+          tools: composer:v2
+
+      - uses: ramsey/composer-install@v3
+        with:
+          working-directory: core
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: core/package-lock.json
+
+      - name: Build assets
+        run: |
+          npm ci
+          npm run build
+
+      - name: Chuẩn bị môi trường
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - name: Chạy test
+        run: php artisan test

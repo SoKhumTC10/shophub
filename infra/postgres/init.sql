@@ -1,0 +1,4 @@
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE DATABASE shophub_test;
+\c shophub_test
+CREATE EXTENSION IF NOT EXISTS vector;
