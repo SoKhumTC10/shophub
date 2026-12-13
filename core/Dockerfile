@@ -12,7 +12,7 @@ WORKDIR /app
 COPY --from=vendor /app /app
 RUN npm ci && npm run build
 
-FROM serversideup/php:8.3-fpm-nginx AS app
+FROM serversideup/php:8.6-fpm-nginx AS app
 USER root
 RUN install-php-extensions intl bcmath pdo_pgsql redis
 USER www-data
